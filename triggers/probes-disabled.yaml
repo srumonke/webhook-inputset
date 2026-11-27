@@ -1,0 +1,101 @@
+# The three probes that produced the findings. All DISABLED in Harness; keep
+# them, they are the experiment, and re-running them is how you re-confirm the
+# behaviour after a Harness upgrade.
+#
+#   probe_c_static_ref  POSITIVE control - static inputSetRefs + inputYaml both
+#                       applied. Execution v3AazBi4TUqmcKpPBwC92w, Success,
+#                       inputSetIdentifiers=[release_4_1_6]. Merge is BY
+#                       VARIABLE NAME, not whole-array.
+#   probe_a_derived_ref NEGATIVE control - inputSetRefs built by string surgery.
+#                       No execution. INVALID_RUNTIME_INPUT_YAML.
+#   probe_b_payload_ref NEGATIVE control - the form the Harness DOCS publish.
+#                       No execution. Same error.
+#
+# Both negative probes failed with the expression echoed back as a literal
+# identifier:
+#   The following input set identifiers do not exist for pipeline
+#   'jira_routed_deploy_demo': <+<+trigger.payload.input_set_refs>.split(",")>
+---
+trigger:
+  name: Probe C static ref
+  identifier: probe_c_static_ref
+  enabled: false
+  description: POSITIVE control. Static ref + inputYaml. Works.
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions: []
+        headerConditions: []
+  inputSetRefs:
+    - release_4_1_6
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>
+---
+trigger:
+  name: Probe A derived ref
+  identifier: probe_a_derived_ref
+  enabled: false
+  description: NEGATIVE control. Derived inputSetRefs is NOT evaluated.
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions: []
+        headerConditions: []
+  inputSetRefs:
+    - <+"release_" + <+trigger.payload.issue.fields.fixVersions[0].name>.replace(".","_")>
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>
+---
+trigger:
+  name: Probe B payload ref
+  identifier: probe_b_payload_ref
+  enabled: false
+  description: NEGATIVE control. The documented payload form. Also not evaluated.
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions: []
+        headerConditions: []
+  inputSetRefs:
+    - <+<+trigger.payload.input_set_refs>.split(",")>
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>

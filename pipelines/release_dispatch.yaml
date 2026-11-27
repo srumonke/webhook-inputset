@@ -1,0 +1,154 @@
+pipeline:
+  name: Release Dispatch
+  identifier: release_dispatch
+  projectIdentifier: Sruthi
+  orgIdentifier: default
+  description: |
+    One stable webhook URL for Jira. Reads the release version out of the Jira
+    payload, derives the per-release trigger identifier from it by convention
+    (4.1.6 -> release_4_1_6_deploy) and forwards the event to it.
+
+    This exists because Harness does NOT evaluate expressions in a trigger's
+    inputSetRefs - it compares them literally. So "which input set" has to be
+    decided one level up. This pipeline is that level, and it means Jira never
+    has to know how Harness names things.
+
+    Skip this pipeline entirely if your Jira automation can interpolate the
+    version into the webhook URL itself - then Jira addresses the per-release
+    trigger directly and no dispatcher is needed.
+  tags: {}
+  variables:
+    - name: releaseVersion
+      type: String
+      description: Release version from the Jira payload. Decides the route.
+      required: true
+      value: <+input>
+    - name: jiraTicketKey
+      type: String
+      description: Jira ticket key, forwarded unchanged.
+      required: true
+      value: <+input>
+    - name: targetEnv
+      type: String
+      description: Target environment, forwarded unchanged.
+      required: true
+      value: <+input>
+    - name: jiraStatus
+      type: String
+      description: Jira status, forwarded unchanged so the child conditions still apply.
+      required: true
+      value: <+input>
+  stages:
+    - stage:
+        name: Dispatch
+        identifier: dispatch
+        type: Custom
+        description: Derive the per-release trigger from the version and forward the event.
+        tags: {}
+        spec:
+          execution:
+            steps:
+              - step:
+                  type: ShellScript
+                  name: route to release trigger
+                  identifier: route_to_release_trigger
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |
+                          set -eu
+
+                          # Convention: release 4.1.6 -> input set release_4_1_6
+                          #                           -> trigger   release_4_1_6_deploy
+                          SLUG="$(printf '%s' "${VERSION}" | tr '.' '_')"
+                          REF="release_${SLUG}_deploy"
+
+                          echo "release version      : ${VERSION}"
+                          echo "derived trigger ref  : ${REF}"
+                          echo "ticket / env         : ${TICKET} / ${TARGET_ENV}"
+                          echo
+
+                          URL="https://app.harness.io/gateway/pipeline/api/webhook/custom/v2"
+                          URL="${URL}?accountIdentifier=${ACCOUNT}"
+                          URL="${URL}&orgIdentifier=${ORG}"
+                          URL="${URL}&projectIdentifier=${PROJECT}"
+                          URL="${URL}&pipelineIdentifier=${TARGET_PIPELINE}"
+                          URL="${URL}&triggerIdentifier=${REF}"
+
+                          # Rebuild a Jira-shaped payload so the child trigger's own
+                          # payloadConditions still get something real to check.
+                          cat > /tmp/forward.json <<EOF
+                          {
+                            "webhookEvent": "jira:issue_updated",
+                            "issue": {
+                              "key": "${TICKET}",
+                              "fields": {
+                                "status": { "name": "${STATUS}" },
+                                "environment": "${TARGET_ENV}",
+                                "fixVersions": [{ "name": "${VERSION}" }]
+                              }
+                            }
+                          }
+                          EOF
+
+                          set +e
+                          RESP="$(curl -sS -X POST -H 'content-type: application/json' \
+                                    --url "${URL}" -d @/tmp/forward.json -w '
+                          HTTP_CODE=%{http_code}')"
+                          CURL_RC=$?
+                          set -e
+
+                          echo "${RESP}"
+                          echo
+
+                          HTTP="$(printf '%s' "${RESP}" | sed -n 's/^HTTP_CODE=//p' | tail -n1)"
+                          if [ "${CURL_RC}" -ne 0 ] || [ "${HTTP}" != "200" ]; then
+                            echo "DISPATCH FAILED (curl rc=${CURL_RC}, http=${HTTP})."
+                            echo "Most likely there is no trigger named '${REF}' - i.e. release"
+                            echo "${VERSION} has not been cut in Harness yet (no input set + trigger pair)."
+                            exit 1
+                          fi
+
+                          echo "Dispatched ${VERSION} -> ${REF}."
+                          echo "NOTE: this step confirms the event was ACCEPTED by the child"
+                          echo "      trigger. The deploy outcome is in the child execution."
+                          export ROUTED_TRIGGER="${REF}"
+                    environmentVariables:
+                      - name: VERSION
+                        type: String
+                        value: <+pipeline.variables.releaseVersion>
+                      - name: TICKET
+                        type: String
+                        value: <+pipeline.variables.jiraTicketKey>
+                      - name: TARGET_ENV
+                        type: String
+                        value: <+pipeline.variables.targetEnv>
+                      - name: STATUS
+                        type: String
+                        value: <+pipeline.variables.jiraStatus>
+                      - name: ACCOUNT
+                        type: String
+                        value: <+account.identifier>
+                      - name: ORG
+                        type: String
+                        value: <+org.identifier>
+                      - name: PROJECT
+                        type: String
+                        value: <+project.identifier>
+                      - name: TARGET_PIPELINE
+                        type: String
+                        value: jira_routed_deploy_demo
+                    outputVariables:
+                      - name: ROUTED_TRIGGER
+                        type: String
+                        value: ROUTED_TRIGGER
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: Abort

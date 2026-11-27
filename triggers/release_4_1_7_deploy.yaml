@@ -1,0 +1,40 @@
+# Routes to the DELIBERATELY MISALIGNED input set. Same trigger shape as 4.1.6 -
+# only the version differs. Used to show the release gate refusing a run.
+trigger:
+  name: Release 4.1.7 deploy
+  identifier: release_4_1_7_deploy
+  enabled: true
+  description: >-
+    Per-release trigger for 4.1.7. Paired 1:1 with input set release_4_1_7,
+    which is deliberately misaligned, so this route demonstrates the
+    version-mismatch gate rather than a successful deploy.
+  tags:
+    release: 4.1.7
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions:
+          - key: <+trigger.payload.issue.fields.fixVersions[0].name>
+            operator: Equals
+            value: 4.1.7
+          - key: <+trigger.payload.issue.fields.status.name>
+            operator: Equals
+            value: Selected for Development
+        headerConditions: []
+  inputSetRefs:
+    - release_4_1_7
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>

@@ -1,0 +1,13 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "CS-26",
+    "fields": {
+      "summary": "Deploy Everest hotfix 4.1.6 to prod",
+      "status": { "name": "Selected for Development" },
+      "environment": "prod",
+      "fixVersions": [{ "name": "4.1.6" }]
+    }
+  },
+  "input_set_refs": "release_4_1_6"
+}

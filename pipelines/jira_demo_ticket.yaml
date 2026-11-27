@@ -1,0 +1,113 @@
+# Demo SETUP helper, not part of the flow. Cuts the Jira deployment ticket
+# that jira_routed_deploy_demo then routes on.
+#
+# STATUS: cannot run today. JiraCreate fails with "Invalid project: <KEY>" for
+# every project key tried (CCM, CS) because account.CCM_Jira's credential is
+# dead - see pipelines/jira_connector_probe.yaml. Failed runs:
+#   yzQ8byxiR3CLi2Z4kcnCpA  project CCM, delegate harness-ise-primary
+#   3pT8iBTlRRq0v_kP755UJA  project CS,  delegate ise-lab
+# Until a working connector exists, use an EXISTING ticket key in the webhook
+# payload instead (payloads/jira-4.1.3-prod-CS-26.json carries CS-26) and leave
+# enableJira at "false". Stage 1 never calls Jira, so the routing demo is
+# unaffected.
+#
+# The summary deliberately contains the release version: ticket_cross_check
+# asserts <+issue.Summary>.contains(resolved version).
+pipeline:
+  name: Jira Demo Ticket
+  identifier: jira_demo_ticket
+  projectIdentifier: Sruthi
+  orgIdentifier: default
+  description: |
+    Demo setup helper. Creates the Jira deployment ticket that the
+    jira_routed_deploy_demo flow then routes on, and prints its key.
+
+    Run this once before the demo, copy the issue key into the webhook payload.
+    The summary deliberately contains the release version, because
+    ticket_cross_check asserts the ticket text mentions the resolved version.
+  tags: {}
+  variables:
+    - name: jiraConnector
+      type: String
+      required: false
+      value: account.CCM_Jira
+    - name: jiraProject
+      type: String
+      description: Jira project key the connector credential can actually write to.
+      required: true
+      value: <+input>.default(CCM)
+    - name: releaseVersion
+      type: String
+      description: Release version to name in the ticket summary.
+      required: true
+      value: <+input>.default(4.1.3)
+    - name: targetEnv
+      type: String
+      description: Environment to name in the ticket summary.
+      required: true
+      value: <+input>.default(prod)
+  stages:
+    - stage:
+        name: Create Ticket
+        identifier: create_ticket
+        type: Custom
+        tags: {}
+        spec:
+          execution:
+            steps:
+              - step:
+                  type: JiraCreate
+                  name: create demo ticket
+                  identifier: create_demo_ticket
+                  timeout: 5m
+                  spec:
+                    connectorRef: <+pipeline.variables.jiraConnector>
+                    projectKey: <+pipeline.variables.jiraProject>
+                    issueType: Task
+                    fields:
+                      - name: Summary
+                        value: Deploy Everest hotfix <+pipeline.variables.releaseVersion> to <+pipeline.variables.targetEnv>
+                      - name: Description
+                        value: |
+                          Harness demo ticket for the Jira-routed deploy flow.
+
+                          Release version: <+pipeline.variables.releaseVersion>
+                          Target environment: <+pipeline.variables.targetEnv>
+
+                          Created by pipeline jira_demo_ticket. Safe to close.
+              - step:
+                  type: ShellScript
+                  name: show issue key
+                  identifier: show_issue_key
+                  timeout: 5m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |
+                          set -eu
+                          echo "ISSUE KEY : ${ISSUE_KEY}"
+                          echo "ISSUE URL : ${ISSUE_URL}"
+                          echo
+                          echo "Put ISSUE KEY into the webhook payload as issue.key,"
+                          echo "then POST it at the jira_release_approved trigger URL."
+                          export DEMO_ISSUE_KEY="${ISSUE_KEY}"
+                    environmentVariables:
+                      - name: ISSUE_KEY
+                        type: String
+                        value: <+execution.steps.create_demo_ticket.issue.key>
+                      - name: ISSUE_URL
+                        type: String
+                        value: <+execution.steps.create_demo_ticket.issue.url>
+                    outputVariables:
+                      - name: DEMO_ISSUE_KEY
+                        type: String
+                        value: DEMO_ISSUE_KEY
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: Abort

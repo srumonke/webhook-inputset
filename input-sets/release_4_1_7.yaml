@@ -1,0 +1,30 @@
+# The sad path. everest_b is left behind on 4.1.6, so the release gate in
+# stage 1 refuses the run. Nothing about the pipeline changes between this and
+# release_4_1_3 / release_4_1_6 - only the data.
+inputSet:
+  name: Release 4.1.7
+  identifier: release_4_1_7
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  description: >-
+    Per-service versions for system release 4.1.7, DELIBERATELY MISALIGNED -
+    everest_b is still on 4.1.6. Demonstrates the version-mismatch gate: the
+    pipeline refuses to deploy a set that is not on one version.
+  tags:
+    release: 4.1.7
+    releaseLine: "4.1"
+  pipeline:
+    identifier: jira_routed_deploy_demo
+    variables:
+      - name: releaseVersion
+        type: String
+        value: 4.1.7
+      - name: serviceVersions
+        type: String
+        value: everest_a=4.1.7,everest_b=4.1.6
+      - name: jiraTicketKey
+        type: String
+        value: PLACEHOLDER_TICKET
+      - name: targetEnv
+        type: String
+        value: PLACEHOLDER_ENV

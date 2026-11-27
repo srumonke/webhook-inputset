@@ -1,0 +1,27 @@
+inputSet:
+  name: Release 4.1.6
+  identifier: release_4_1_6
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  description: >-
+    Per-service versions for system release 4.1.6. Selected by the trigger from
+    the Jira payload. The two PLACEHOLDER values are deliberately invalid - the
+    trigger inputYaml overrides them per event.
+  tags:
+    release: 4.1.6
+    releaseLine: "4.1"
+  pipeline:
+    identifier: jira_routed_deploy_demo
+    variables:
+      - name: releaseVersion
+        type: String
+        value: 4.1.6
+      - name: serviceVersions
+        type: String
+        value: everest_a=4.1.6,everest_b=4.1.6
+      - name: jiraTicketKey
+        type: String
+        value: PLACEHOLDER_TICKET
+      - name: targetEnv
+        type: String
+        value: PLACEHOLDER_ENV

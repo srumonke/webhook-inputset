@@ -1,0 +1,296 @@
+pipeline:
+  name: Jira Routed Deploy Demo
+  identifier: jira_routed_deploy_demo
+  projectIdentifier: Sruthi
+  orgIdentifier: default
+  allowStageExecutions: true
+  description: |
+    Proves ONE webhook trigger can pick WHICH input set to load from the Jira
+    payload (release version) AND still inject per-event values from that same
+    payload (ticket key, target environment) on top of it.
+
+    Stage 1 is read-only: it prints both sources side by side and gates on
+    version alignment.
+    Stage 2 uses the INJECTED ticket key against the real Jira connector -
+    cross-checks the ticket text against the resolved version, then comments
+    back on the ticket. That is why the ticket key has to be injected at all.
+    Stage 2 is OFF unless pipeline variable enableJira == "true": no Jira
+    connector on this account can currently read an issue (see README).
+  tags: {}
+  variables:
+    # --- supplied by the MATCHED input set (one input set per release) ---
+    - name: releaseVersion
+      type: String
+      description: System/effective release version. Comes from the matched input set.
+      required: true
+      value: <+input>
+    - name: serviceVersions
+      type: String
+      description: >-
+        Per-microservice versions for this release, as svc=version pairs.
+        This is the mapping Jira cannot express. Comes from the matched input set.
+      required: true
+      value: <+input>
+    # --- injected by the TRIGGER from the Jira payload, per event ---
+    - name: jiraTicketKey
+      type: String
+      description: Jira ticket key. Injected by the trigger's inputYaml override.
+      required: true
+      value: <+input>
+    - name: targetEnv
+      type: String
+      description: Target environment. Injected by the trigger's inputYaml override.
+      required: true
+      value: <+input>
+    # --- fixed: not runtime inputs, so the input sets stay at four values ---
+    - name: jiraConnector
+      type: String
+      description: Jira connector. Fixed, so there is one credential to rotate.
+      required: false
+      value: account.CCM_Jira
+    - name: jiraProject
+      type: String
+      description: Jira project key.
+      required: false
+      value: CS
+    # The Jira write-back stage is OFF by default. See the header note: no
+    # working Jira connector exists on this account yet. Flip to "true" once
+    # one does - nothing else in the pipeline changes.
+    - name: enableJira
+      type: String
+      description: >-
+        Set to "true" to run the Jira Feedback stage (cross-check + comment
+        back). Anything else skips it. Only turn it on when jiraConnector
+        points at a connector whose credential can actually READ an issue -
+        test that with the jira_connector_probe pipeline first.
+      required: false
+      value: "false"
+  stages:
+    - stage:
+        name: Resolve Routing
+        identifier: resolve_routing
+        type: Custom
+        description: Read-only. Shows what was routed in, then gates on version alignment.
+        spec:
+          execution:
+            steps:
+              - step:
+                  type: ShellScript
+                  name: show routing
+                  identifier: show_routing
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |
+                          set -eu
+                          echo "================ ROUTING RESULT ================"
+                          echo "triggered by      : ${TRIGGER_TYPE}"
+                          echo
+                          echo "--- from the TRIGGER payload (per-event) ---"
+                          echo "jiraTicketKey     : ${TICKET}"
+                          echo "targetEnv         : ${TARGET_ENV}"
+                          echo
+                          echo "--- from the MATCHED INPUT SET (per-release) ---"
+                          echo "releaseVersion    : ${VERSION}"
+                          echo "serviceVersions   : ${SVC_VERSIONS}"
+                          echo "================================================"
+                          echo
+
+                          # If the input set had NOT been matched, releaseVersion would
+                          # still be the placeholder. If the inputYaml override had NOT
+                          # been applied, jiraTicketKey would still be the placeholder.
+                          # Both assertions below must pass for the mechanism to be proven.
+
+                          case "${TICKET}" in
+                            PLACEHOLDER*|"")
+                              echo "FAIL: jiraTicketKey was not injected by the trigger."
+                              echo "      inputYaml override did not take effect."
+                              exit 1 ;;
+                            [A-Z]*-[0-9]*)
+                              echo "PASS: ticket key injected from payload -> ${TICKET}" ;;
+                            *)
+                              echo "FAIL: jiraTicketKey '${TICKET}' is not a Jira key."
+                              exit 1 ;;
+                          esac
+
+                          case "${VERSION}" in
+                            ""|PLACEHOLDER*)
+                              echo "FAIL: releaseVersion empty - no input set was matched."
+                              exit 1 ;;
+                            *)
+                              echo "PASS: input set matched, release version -> ${VERSION}" ;;
+                          esac
+
+                          case "${TARGET_ENV}" in
+                            dev|test|prod)
+                              echo "PASS: environment resolved from payload -> ${TARGET_ENV}" ;;
+                            *)
+                              echo "FAIL: targetEnv '${TARGET_ENV}' is not dev/test/prod."
+                              exit 1 ;;
+                          esac
+                    environmentVariables:
+                      - name: TICKET
+                        type: String
+                        value: <+pipeline.variables.jiraTicketKey>
+                      - name: TARGET_ENV
+                        type: String
+                        value: <+pipeline.variables.targetEnv>
+                      - name: VERSION
+                        type: String
+                        value: <+pipeline.variables.releaseVersion>
+                      - name: SVC_VERSIONS
+                        type: String
+                        value: <+pipeline.variables.serviceVersions>
+                      - name: TRIGGER_TYPE
+                        type: String
+                        value: <+pipeline.triggerType>
+                    outputVariables: []
+              - step:
+                  type: ShellScript
+                  name: versions aligned
+                  identifier: versions_aligned
+                  timeout: 10m
+                  spec:
+                    shell: Bash
+                    onDelegate: true
+                    source:
+                      type: Inline
+                      spec:
+                        script: |
+                          set -eu
+                          # The release gate: every service in the matched set must sit on
+                          # the SAME version as the release the Jira ticket named.
+                          FAIL=0
+                          OLD_IFS="${IFS}"
+                          IFS=','
+                          for pair in ${SVC_VERSIONS}; do
+                            svc="${pair%%=*}"
+                            ver="${pair##*=}"
+                            svc="$(printf '%s' "${svc}" | tr -d '[:space:]')"
+                            ver="$(printf '%s' "${ver}" | tr -d '[:space:]')"
+                            [ -n "${svc}" ] || continue
+                            if [ "${ver}" = "${VERSION}" ]; then
+                              echo "OK        ${svc} -> ${ver}"
+                            else
+                              echo "MISMATCH  ${svc} -> ${ver} (release is ${VERSION})"
+                              FAIL=1
+                            fi
+                          done
+                          IFS="${OLD_IFS}"
+
+                          if [ "${FAIL}" -ne 0 ]; then
+                            echo "Release gate FAILED: the set is not aligned on ${VERSION}."
+                            exit 1
+                          fi
+                          echo "Release gate PASSED: whole set aligned on ${VERSION}."
+                          export RESOLVED_VERSION="${VERSION}"
+                          export RESOLVED_TICKET="${TICKET}"
+                          export RESOLVED_ENV="${TARGET_ENV}"
+                    environmentVariables:
+                      - name: VERSION
+                        type: String
+                        value: <+pipeline.variables.releaseVersion>
+                      - name: SVC_VERSIONS
+                        type: String
+                        value: <+pipeline.variables.serviceVersions>
+                      - name: TICKET
+                        type: String
+                        value: <+pipeline.variables.jiraTicketKey>
+                      - name: TARGET_ENV
+                        type: String
+                        value: <+pipeline.variables.targetEnv>
+                    outputVariables:
+                      # Downstream deploy stages read these, so nothing re-derives them.
+                      - name: RESOLVED_VERSION
+                        type: String
+                        value: RESOLVED_VERSION
+                      - name: RESOLVED_TICKET
+                        type: String
+                        value: RESOLVED_TICKET
+                      - name: RESOLVED_ENV
+                        type: String
+                        value: RESOLVED_ENV
+        tags: {}
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: Abort
+    - stage:
+        name: Jira Feedback
+        identifier: jira_feedback
+        type: Custom
+        description: >-
+          Uses the INJECTED ticket key against the real Jira connector. This is the
+          downstream consumer that makes dynamic injection necessary - a static
+          input set alone could never address the right ticket.
+
+          GATED OFF by default via enableJira. The shape is correct and worth
+          reading on screen, but it cannot run until a Jira connector exists
+          whose credential can read an issue. Skipped renders as a grey stage,
+          which is honest; leaving it enabled would end every run red.
+        when:
+          pipelineStatus: Success
+          condition: <+pipeline.variables.enableJira> == "true"
+        spec:
+          execution:
+            steps:
+              # Cross-check: the ticket itself must mention the version the matched
+              # input set resolved to. Catches a payload routed to the wrong release.
+              # Jexl + the connector, NOT raw Jira REST - the connector credential is
+              # rejected by Atlassian basic auth (see README gotchas).
+              - step:
+                  type: JiraApproval
+                  name: ticket cross check
+                  identifier: ticket_cross_check
+                  timeout: 5m
+                  spec:
+                    connectorRef: <+pipeline.variables.jiraConnector>
+                    projectKey: <+pipeline.variables.jiraProject>
+                    issueType: Task
+                    issueKey: <+pipeline.variables.jiraTicketKey>
+                    approvalCriteria:
+                      type: Jexl
+                      spec:
+                        expression: <+issue.Summary>.contains("<+stages.resolve_routing.spec.execution.steps.versions_aligned.output.outputVariables.RESOLVED_VERSION>")
+                    rejectionCriteria:
+                      type: Jexl
+                      spec:
+                        expression: <+issue.Status> == "Invalid"
+              # Write the routing decision back onto the ticket the payload named.
+              - step:
+                  type: JiraUpdate
+                  name: comment routing decision
+                  identifier: jira_routing_comment
+                  timeout: 5m
+                  spec:
+                    connectorRef: <+pipeline.variables.jiraConnector>
+                    issueKey: <+pipeline.variables.jiraTicketKey>
+                    transitionTo:
+                      transitionName: ""
+                      status: ""
+                    fields:
+                      - name: Comment
+                        value: |
+                          Harness routed this ticket automatically - no input set was picked by hand.
+
+                          Release version   : <+stages.resolve_routing.spec.execution.steps.versions_aligned.output.outputVariables.RESOLVED_VERSION>
+                          Target environment: <+stages.resolve_routing.spec.execution.steps.versions_aligned.output.outputVariables.RESOLVED_ENV>
+                          Per-service map   : <+pipeline.variables.serviceVersions>
+
+                          Version came from the matched input set; ticket key and environment
+                          were injected by the trigger from this ticket's own webhook payload.
+
+                          Execution: <+pipeline.execution.url>
+        tags: {}
+        failureStrategies:
+          - onFailure:
+              errors:
+                - AllErrors
+              action:
+                type: Abort

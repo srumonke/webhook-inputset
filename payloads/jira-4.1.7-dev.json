@@ -1,0 +1,13 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "CS-27",
+    "fields": {
+      "summary": "Deploy Everest hotfix 4.1.7 to dev",
+      "status": { "name": "Selected for Development" },
+      "environment": "dev",
+      "fixVersions": [{ "name": "4.1.7" }]
+    }
+  },
+  "input_set_refs": "release_4_1_7"
+}

@@ -1,0 +1,72 @@
+# THE DIAGNOSTIC. Run this FIRST, before any demo that touches Jira.
+#
+# A JiraApproval whose criteria can never be false, against an issue you can
+# see in the Jira UI. So:
+#   Success in a couple of seconds -> the connector credential can read issues.
+#   "Invalid issue key: X ..."      -> it cannot. Nothing else in the flow will
+#                                     work either; gate the Jira stage off.
+#
+# WHY THIS EXISTS: account.CCM_Jira TESTS GREEN in the connector list and
+# reaches the right instance (https://harness.atlassian.net), but cannot read
+# CS-8 - a ticket that visibly exists. Jira Cloud answers 404, not 401, for an
+# unauthenticated read of a private issue, so a dead credential is reported by
+# Harness as "Invalid issue key". The key is fine; the credential is not.
+#   Verified: execution ZAdsUnvXSr-QI0l1Fqt2Kg, Failed in 10s,
+#   "Invalid issue key: CS-8. This could also be caused by expired or invalid
+#    Jira connector credentials"
+#
+# Run it against a new connector to prove the credential before flipping
+# jira_routed_deploy_demo's enableJira to "true".
+pipeline:
+  name: Jira Connector Probe
+  identifier: jira_connector_probe
+  projectIdentifier: Sruthi
+  orgIdentifier: default
+  description: |
+    Read-only probe: can a Jira connector resolve a known-existing issue?
+    Approves as soon as the issue is readable, so Success = the credential works,
+    and an immediate error = it does not. Writes nothing to Jira.
+  tags: {}
+  variables:
+    - name: jiraConnector
+      type: String
+      required: true
+      value: <+input>.default(account.CCM_Jira)
+    - name: jiraProject
+      type: String
+      required: true
+      value: <+input>.default(CS)
+    - name: issueKey
+      type: String
+      required: true
+      value: <+input>.default(CS-8)
+  stages:
+    - stage:
+        name: Probe
+        identifier: probe
+        type: Approval
+        tags: {}
+        spec:
+          execution:
+            steps:
+              - step:
+                  type: JiraApproval
+                  name: read issue
+                  identifier: read_issue
+                  timeout: 2m
+                  spec:
+                    connectorRef: <+pipeline.variables.jiraConnector>
+                    projectKey: <+pipeline.variables.jiraProject>
+                    issueType: Task
+                    issueKey: <+pipeline.variables.issueKey>
+                    # Tautology on purpose: the only thing under test is
+                    # whether the issue can be FETCHED at all.
+                    approvalCriteria:
+                      type: Jexl
+                      spec:
+                        expression: <+issue.Status> != "zzz_never"
+                    rejectionCriteria:
+                      type: Jexl
+                      spec:
+                        expression: <+issue.Status> == "zzz_never"
+        failureStrategies: []

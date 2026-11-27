@@ -1,0 +1,5 @@
+.DS_Store
+*.swp
+# never commit a token, even by accident
+*.pat
+.env

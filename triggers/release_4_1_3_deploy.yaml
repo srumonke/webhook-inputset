@@ -1,0 +1,47 @@
+# Per-release trigger, 1:1 with input set release_4_1_3.
+# THE PAIR TO DEMO WITH - the Jira stage asserts the ticket summary mentions
+# the resolved version, and the demo ticket is cut on 4.1.3.
+#
+# This is the shape that matters: a STATIC inputSetRefs (the only form Harness
+# evaluates) PLUS inputYaml injecting per-event values from the payload.
+# The UI will not let you save this combination; the API will.
+trigger:
+  name: Release 4.1.3 deploy
+  identifier: release_4_1_3_deploy
+  enabled: true
+  description: >-
+    Per-release trigger for 4.1.3. Paired 1:1 with input set release_4_1_3. This
+    is the pair to use when demoing the Jira connector steps, because the demo
+    ticket names 4.1.3 in its summary and ticket_cross_check asserts exactly that.
+  tags:
+    release: 4.1.3
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions:
+          # Makes the routing self-verifying: a 4.1.7 payload sent to this URL
+          # is rejected rather than mis-deployed.
+          - key: <+trigger.payload.issue.fields.fixVersions[0].name>
+            operator: Equals
+            value: 4.1.3
+          - key: <+trigger.payload.issue.fields.status.name>
+            operator: Equals
+            value: Selected for Development
+        headerConditions: []
+  inputSetRefs:
+    - release_4_1_3
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>

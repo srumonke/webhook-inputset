@@ -1,0 +1,32 @@
+# The set to demo with: real Jira ticket CS-26 names 4.1.3 in its summary, which
+# is exactly what the ticket_cross_check JiraApproval step asserts.
+inputSet:
+  name: Release 4.1.3
+  identifier: release_4_1_3
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  description: >-
+    Per-service versions for system release 4.1.3. This is the release real Jira
+    ticket CS-26 names in its summary, so it is the one to use when demoing the
+    Jira connector steps end to end. The two PLACEHOLDER values are deliberately
+    invalid - the trigger inputYaml overrides them per event.
+  tags:
+    release: 4.1.3
+    releaseLine: "4.1"
+  pipeline:
+    identifier: jira_routed_deploy_demo
+    variables:
+      - name: releaseVersion
+        type: String
+        value: 4.1.3
+      - name: serviceVersions
+        type: String
+        value: everest_a=4.1.3,everest_b=4.1.3
+      # Deliberately invalid. If these survive into the run, the trigger's
+      # inputYaml override did NOT apply and stage 1 fails loudly.
+      - name: jiraTicketKey
+        type: String
+        value: PLACEHOLDER_TICKET
+      - name: targetEnv
+        type: String
+        value: PLACEHOLDER_ENV

@@ -1,0 +1,19 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "CS-99",
+    "fields": {
+      "summary": "Deploy Everest hotfix 4.1.9 (release not cut in Harness)",
+      "status": {
+        "name": "Selected for Development"
+      },
+      "environment": "prod",
+      "fixVersions": [
+        {
+          "name": "4.1.9"
+        }
+      ]
+    }
+  },
+  "input_set_refs": "release_4_1_6"
+}

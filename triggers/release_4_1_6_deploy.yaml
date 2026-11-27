@@ -1,0 +1,40 @@
+trigger:
+  name: Release 4.1.6 deploy
+  identifier: release_4_1_6_deploy
+  enabled: true
+  description: >-
+    Per-release trigger for 4.1.6. Paired 1:1 with input set release_4_1_6 and
+    created at release-cut time alongside it. Static inputSetRefs (the only form
+    Harness evaluates) plus inputYaml injection of the per-event Jira values.
+    The payload conditions make the routing self-verifying - a 4.1.7 payload
+    sent to this URL is rejected rather than mis-deployed.
+  tags:
+    release: 4.1.6
+  orgIdentifier: default
+  projectIdentifier: Sruthi
+  pipelineIdentifier: jira_routed_deploy_demo
+  source:
+    type: Webhook
+    spec:
+      type: Custom
+      spec:
+        payloadConditions:
+          - key: <+trigger.payload.issue.fields.fixVersions[0].name>
+            operator: Equals
+            value: 4.1.6
+          - key: <+trigger.payload.issue.fields.status.name>
+            operator: Equals
+            value: Selected for Development
+        headerConditions: []
+  inputSetRefs:
+    - release_4_1_6
+  inputYaml: |
+    pipeline:
+      identifier: jira_routed_deploy_demo
+      variables:
+        - name: jiraTicketKey
+          type: String
+          value: <+trigger.payload.issue.key>
+        - name: targetEnv
+          type: String
+          value: <+trigger.payload.issue.fields.environment>
