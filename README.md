@@ -6,9 +6,9 @@ target environment) on top of it — without anyone selecting an input set by ha
 
 This repo is the authored source for pipeline
 [`jira_routed_deploy_demo`](https://app.harness.io/ng/account/AM8HCbDiTXGQNrTIhNl7qQ/all/orgs/default/projects/Sruthi/pipelines/jira_routed_deploy_demo/pipeline-studio/?storeType=INLINE)
-and everything around it: the dispatcher pipeline, the input sets, the triggers
-(including three disabled probes that *are* the experiment), Jira-shaped test
-payloads, and the Jira Automation rule that would send them in production.
+and only that pipeline: its input sets, its triggers (including three disabled
+probes that *are* the experiment), Jira-shaped test payloads, and the Jira
+Automation rule that would send them in production.
 
 Harness project **Sruthi**, account `AM8HCbDiTXGQNrTIhNl7qQ`, org `default`.
 Built and verified **2026-11-19/20**. Everything here ran for real; execution
@@ -23,49 +23,48 @@ no cluster. It is safe to re-run live as often as you like.
 
 | Path | What it is |
 |---|---|
-| `pipelines/jira_routed_deploy_demo.yaml` | **The target pipeline.** 4 runtime inputs, no hardcoded version / service / ticket. Stage 1 routing + release gate; stage 2 Jira write-back (gated off). |
-| `pipelines/release_dispatch.yaml` | The dispatcher. One stable URL for Jira; derives the per-release trigger from the version. |
-| `pipelines/jira_connector_probe.yaml` | **The diagnostic.** Read-only `JiraApproval` with criteria that can never be false — Success means the connector credential can read issues. Run it before turning `enableJira` on. |
-| `pipelines/jira_demo_ticket.yaml` | Setup helper that cuts the demo ticket. Cannot run today (same dead credential). |
+| `pipelines/jira_routed_deploy_demo.yaml` | **The pipeline.** 4 runtime inputs, no hardcoded version / service / ticket. Stage 1 routing + release gate; stage 2 Jira write-back (gated off). |
 | `input-sets/release_4_1_3.yaml` | Aligned set, the one to demo with. Tagged `release: 4.1.3`. |
 | `input-sets/release_4_1_6.yaml` | Aligned set. Tagged `release: 4.1.6`. |
 | `input-sets/release_4_1_7.yaml` | **Deliberately misaligned** (`everest_b=4.1.6`) so the release gate blocks. |
-| `triggers/jira_release_approved.yaml` | **The one URL Jira calls** (on `release_dispatch`). |
-| `triggers/release_4_1_{3,6,7}_deploy.yaml` | Per-release triggers. Static `inputSetRefs` **plus** `inputYaml` injection — the combination the UI refuses to save. |
+| `triggers/release_4_1_{3,6,7}_deploy.yaml` | Per-release triggers, one per input set. Static `inputSetRefs` **plus** `inputYaml` injection — the combination the UI refuses to save. |
 | `triggers/probes-disabled.yaml` | The three probes behind Findings 1 and 2. Kept disabled as controls. |
 | `payloads/*.json` | Jira-shaped webhook payloads: happy path, misaligned release, uncut release. |
 | `scripts/fire-webhook.sh` | Fires a payload and then **verifies an execution was actually created**. |
-| `snippets/jira-automation-send-web-request.md` | The Jira side, field by field, for both routing shapes. |
+| `snippets/jira-automation-send-web-request.md` | The Jira side, field by field. |
 | `DEMO-WALKTHROUGH.md` | Presenter runbook: 3 acts, ~3 minutes, pre-flight and failure table. |
-| `CUSTOMER-ANSWER.md` | The customer-facing write-up of the three blockers. |
 
 ## Quick start
 
 ```bash
-# fires the dispatcher, which routes 4.1.3 to release_4_1_3_deploy
+# happy path: 4.1.3 payload at the 4.1.3 trigger -> input set release_4_1_3
 ./scripts/fire-webhook.sh payloads/jira-4.1.3-prod-CS-26.json
 
 # the sad path: Jira says 4.1.7, the services are not all on 4.1.7
-./scripts/fire-webhook.sh payloads/jira-4.1.7-dev.json
+TRIGGER=release_4_1_7_deploy ./scripts/fire-webhook.sh payloads/jira-4.1.7-dev.json
 
-# a release that was never cut in Harness
-./scripts/fire-webhook.sh payloads/jira-4.1.9-uncut.json
+# a release that was never cut in Harness: no trigger, no input set
+TRIGGER=release_4_1_9_deploy ./scripts/fire-webhook.sh payloads/jira-4.1.9-uncut.json
 ```
+
+Each trigger pins its release in `payloadConditions`, so the payload and the
+`TRIGGER` have to agree — firing the 4.1.7 payload at the 4.1.3 URL is refused.
+That is deliberate; see [Self-verifying routing](#self-verifying-routing).
 
 Two pre-flight checks, both of which have bitten before:
 
 1. **A delegate must be connected.** Stage 1's shell steps are `onDelegate: true`;
    with no delegate the run sits in `Queued` and nothing happens.
 2. **Check the triggers are `enabled`.** They have been found switched off
-   between sessions. As of 2026-11-27, `jira_release_approved` and
-   `release_4_1_3_deploy` are **enabled**; `release_4_1_6_deploy` and
-   `release_4_1_7_deploy` are **disabled** and need enabling before the acts
-   above that use them. The three probes are disabled on purpose — leave them.
+   between sessions. As of 2026-11-27, `release_4_1_3_deploy` is **enabled**;
+   `release_4_1_6_deploy` and `release_4_1_7_deploy` are **disabled** and need
+   enabling before the commands above that use them. The three probes are
+   disabled on purpose — leave them.
 
 > **Note on the webhook URLs in this repo.** Custom webhook triggers on this
-> account accept an unauthenticated POST — the URL alone starts a run. Since
-> these pipelines only print and assert, publishing them costs nothing here, but
-> do not copy this pattern onto a trigger that deploys.
+> account accept an unauthenticated POST — the URL alone starts a run. Since this
+> pipeline only prints and asserts, publishing them costs nothing here, but do
+> not copy this pattern onto a trigger that deploys.
 
 ## Recreating the entities
 
@@ -100,7 +99,7 @@ Three things were believed to be blocked:
 | Harness can match an input set by **tag** at trigger time | **No such feature.** Input sets have tags, but no trigger-side tag selector. | n/a |
 | `inputSetRefs` can be an **expression** derived from the payload | **FALSE — not evaluated.** Compared as a literal identifier. | Probe A, below |
 | …even in the form **the docs give** (`<+<+trigger.payload.input_set_refs>.split(",")>`) | **Also FALSE** on a Custom webhook trigger. | Probe B, below |
-| One Jira URL can still route to the right per-release input set | **TRUE** — route one level up, not in `inputSetRefs`. | exec `3s0iMV-0Rv66teHz0UD1rQ` → `LjRu_0jTQf2haHaHEI5lvQ`; canonical run `kODfnt3sRDOWVWNk6mszgQ` → `Wl9ZODsZR56m2zbXhgpjzw` |
+| A Jira event can still route itself to the right per-release input set | **TRUE** — route one level up, in the URL, not in `inputSetRefs`. | canonical run `Wl9ZODsZR56m2zbXhgpjzw` |
 | Harness steps can write the decision back onto the Jira ticket | **Shape is built, but UNPROVEN.** Gated off: no Jira connector on this account can read or write an issue. | Finding 5 |
 
 ### Finding 1 — the headline: the stated blocker does not exist
@@ -193,32 +192,34 @@ for `status: TARGET_EXECUTION_REQUESTED` plus a non-null `pipelineExecutionId` �
 
 ### Finding 3 — so route one level up
 
-Since the *ref* cannot be computed, compute the *address* instead. Two shapes, both
-using only proven features. **Pick by whether your Jira automation can do string
-surgery on a URL.**
-
-**Shape 1 — Jira addresses the trigger directly (preferred; zero Harness glue).**
-Jira Automation interpolates the version into the webhook URL:
+Since the *ref* cannot be computed, compute the *address* instead. Jira
+Automation interpolates the release version into the webhook URL, so the **URL**
+picks the trigger and the trigger picks the input set:
 
 ```
 ...&triggerIdentifier=release_{{issue.fixVersions.first().name.replace(".","_")}}_deploy
 ```
 
+```
+Jira  ──URL carries the version──▶  release_4_1_3_deploy
+                                      │ inputSetRefs: release_4_1_3   (per-release)
+                                      │ inputYaml:    ticket + env    (per-event)
+                                      ▼
+                             jira_routed_deploy_demo
+```
+
 One trigger + one input set per release, created as a pair at release-cut.
-Nothing runs at dispatch time, so there is nothing to fail.
+Nothing extra runs at dispatch time, so there is nothing extra to fail. The
+whole convention is that one smart value: `4.1.3` → `release_4_1_3_deploy`.
 
-**Shape 2 — one stable URL, Harness fans out (built here, for when Jira can't).**
-A one-step `release_dispatch` pipeline reads the version, derives
-`release_4_1_6_deploy` by convention, and forwards the event. Jira never learns how
-Harness names anything. Costs one extra execution per deploy.
-
-```
-Jira  ──one fixed URL──▶  release_dispatch  ──derives trigger id──▶  release_4_1_6_deploy
-                                                                      │ inputSetRefs: release_4_1_6
-                                                                      │ inputYaml: ticket + env
-                                                                      ▼
-                                                            jira_routed_deploy_demo
-```
+**If your Jira automation can't do string surgery on a URL**, the alternative is
+one fixed URL on a small forwarding pipeline that derives the trigger name in
+shell and re-POSTs the event — Jira then never encodes a Harness naming
+convention, at the cost of one extra execution per deploy. That dispatcher was
+built and verified (runs 4-8 below went through it), but it is a **separate
+pipeline** and so is not part of this repo; see
+`snippets/jira-automation-send-web-request.md`. The per-release triggers and
+input sets are identical either way.
 
 ### Finding 4 — environment needs no Jira lookup step
 
@@ -246,7 +247,7 @@ Evidence, in order of how conclusive it is:
 
 | Probe | Result |
 |---|---|
-| `jira_connector_probe` on **CS-8** — a ticket visible in the Jira UI, read-only, criteria that can never be false | `ZAdsUnvXSr-QI0l1Fqt2Kg` **Failed in 10s**: `Invalid issue key: CS-8. This could also be caused by expired or invalid Jira connector credentials`. Log confirms it reached `https://harness.atlassian.net` and a delegate took the task. |
+| A read-only `JiraApproval` probe on **CS-8** — a ticket visible in the Jira UI, criteria that can never be false | `ZAdsUnvXSr-QI0l1Fqt2Kg` **Failed in 10s**: `Invalid issue key: CS-8. This could also be caused by expired or invalid Jira connector credentials`. Log confirms it reached `https://harness.atlassian.net` and a delegate took the task. |
 | `JiraCreate` into project **CCM** | `yzQ8byxiR3CLi2Z4kcnCpA` **Aborted**: `Invalid project: CCM` |
 | `JiraCreate` into project **CS** | `3pT8iBTlRRq0v_kP755UJA` **Aborted**: `Invalid project: CS` |
 | `ticket_cross_check` against CS-26 in the real flow | **Aborted**: `Invalid issue key: CS-26 ...` |
@@ -270,6 +271,11 @@ The stage renders **Skipped** — grey, honest, and not a red run. Turning it on
 three steps and no YAML edits; they are written out in `DEMO-WALKTHROUGH.md` §5.
 The gate is deliberately on a *variable*, not a comment-out, so the shape stays
 readable on screen and switches on the moment a working connector exists.
+
+Before flipping it, prove the credential in isolation: a throwaway
+`JiraApproval` against a ticket you can see in the browser, with criteria that
+can never be false. Success in seconds means the connector can read issues;
+`Invalid issue key` means it cannot, and nothing downstream will work.
 
 Nothing in stage 1 touches Jira, so the routing and injection findings above do
 not depend on any of this.
@@ -311,26 +317,31 @@ Release gate FAILED: set not aligned on 4.1.7.
 
 **The per-release triggers carry payload conditions on the version**, so routing is
 self-verifying: a 4.1.7 payload POSTed to the 4.1.6 URL is *rejected*, not
-mis-deployed. Worth keeping even under Shape 1, where the URL is already correct —
-it turns a silent mis-route into a visible refusal.
+mis-deployed. Worth keeping even though the URL already encodes the release — it
+turns a silent mis-route into a visible refusal.
 
 ---
 
 ## Verified runs
+
+Executions marked *(via dispatcher)* were fired at the one-fixed-URL forwarding
+pipeline described in Finding 3, which is not part of this repo; the execution of
+`jira_routed_deploy_demo` itself is identical either way, since in both shapes it
+is the per-release trigger that starts it.
 
 | # | Payload | Path | Result |
 |---|---|---|---|
 | 1 | 4.1.6 / prod | `probe_c_static_ref` direct | **Success** `v3AazBi4TUqmcKpPBwC92w` — Finding 1 |
 | 2 | 4.1.6 / prod | derived-ref probe | **No execution**, `INVALID_RUNTIME_INPUT_YAML` — Finding 2 |
 | 3 | 4.1.6 / prod | documented payload-ref probe | **No execution**, `INVALID_RUNTIME_INPUT_YAML` — Finding 2 |
-| 4 | 4.1.6 / prod | dispatcher → 4.1.6 trigger | dispatch `3s0iMV-0Rv66teHz0UD1rQ` **Success** → deploy `LjRu_0jTQf2haHaHEI5lvQ` **Success** |
-| 5 | 4.1.7 / dev | dispatcher → 4.1.7 trigger | dispatch `O0XgyFnyRQ2livjA6XbDBA` **Success** → deploy `pZF21fedST2ZD-ieOGxPOQ` **gate blocked** |
-| 6 | 4.1.9 / prod | dispatcher, release not cut | dispatch `vC9zM5WMQBOW64XKb5oxyQ` **failed clean**: `No enabled custom trigger found ... release_4_1_9_deploy` |
-| 7 | 4.1.3 / prod, CS-26 | dispatcher → 4.1.3 trigger | dispatch `kODfnt3sRDOWVWNk6mszgQ` → deploy **`Wl9ZODsZR56m2zbXhgpjzw`** **Success**, 10s, `triggered_by: release_4_1_3_deploy`, Jira stage `Skipped` |
-| 8 | 4.1.3 / prod, CS-26 | dispatcher → 4.1.3 trigger | **2026-11-20 re-run.** dispatch `l3MQbZ8VRt-usbBm-MI9RA` (seq 6) → deploy **`He6_FVNOQiu_4vETLTKIEQ`** (seq 6) **Success**, 12s. Identical output to run 7. |
+| 4 | 4.1.6 / prod | → 4.1.6 trigger *(via dispatcher)* | `3s0iMV-0Rv66teHz0UD1rQ` **Success** → deploy `LjRu_0jTQf2haHaHEI5lvQ` **Success** |
+| 5 | 4.1.7 / dev | → 4.1.7 trigger *(via dispatcher)* | `O0XgyFnyRQ2livjA6XbDBA` **Success** → deploy `pZF21fedST2ZD-ieOGxPOQ` **gate blocked** |
+| 6 | 4.1.9 / prod | release not cut *(via dispatcher)* | `vC9zM5WMQBOW64XKb5oxyQ` **failed clean**: `No enabled custom trigger found ... release_4_1_9_deploy` |
+| 7 | 4.1.3 / prod, CS-26 | → 4.1.3 trigger *(via dispatcher)* | `kODfnt3sRDOWVWNk6mszgQ` → deploy **`Wl9ZODsZR56m2zbXhgpjzw`** **Success**, 10s, `triggered_by: release_4_1_3_deploy`, Jira stage `Skipped` |
+| 8 | 4.1.3 / prod, CS-26 | → 4.1.3 trigger *(via dispatcher)* | **2026-11-20 re-run.** `l3MQbZ8VRt-usbBm-MI9RA` (seq 6) → deploy **`He6_FVNOQiu_4vETLTKIEQ`** (seq 6) **Success**, 12s. Identical output to run 7. |
 
-Run 6 is the one to show a sceptic: an unknown release fails **loudly at dispatch**,
-naming the missing entity, rather than deploying something wrong.
+Run 6 is the one to show a sceptic: an unknown release fails **loudly**, naming
+the missing entity, rather than deploying something wrong.
 
 **Run 7 is the canonical demo run** — the whole flow green through entities created
 minutes earlier, with the Jira stage gated off (Finding 5). Verbatim `versions_aligned`:
@@ -345,11 +356,11 @@ RESOLVED_TICKET=CS-26
 RESOLVED_VERSION=4.1.3
 ```
 
-**All six triggers were found `enabled: false` on 2026-11-20** (both demo ones and the
-three probes — cause unknown; they were enabled when run 7 was recorded).
-`jira_release_approved` and `release_4_1_3_deploy` were re-enabled over the API, and
-**both kept `inputSetRefs` + `inputYaml` together** through the round-trip — a second,
-incidental confirmation of Finding 1 and of the "don't re-save from the UI" rule.
+**All six triggers were found `enabled: false` on 2026-11-20** (both the demo ones
+and the three probes — cause unknown; they were enabled when run 7 was recorded).
+`release_4_1_3_deploy` was re-enabled over the API and **kept `inputSetRefs` +
+`inputYaml` together** through the round-trip — a second, incidental confirmation
+of Finding 1 and of the "don't re-save from the UI" rule.
 **Check `enabled` before any demo.**
 
 ---
@@ -367,16 +378,16 @@ incidental confirmation of Finding 1 and of the "don't re-save from the UI" rule
    `<+trigger.payload.issue.fields.fixVersions[0].name>` resolves correctly in both.
    It is only `inputSetRefs` that refuses to evaluate anything.
 5. **Step names cannot contain parentheses.**
-6. **The dispatcher reports success once the event is accepted**, not once the deploy
-   finishes. Its log prints the child's response; the real outcome is the child
-   execution. Do not wire alerting to the dispatcher's status.
+6. **A forwarding pipeline reports success once the event is accepted**, not once
+   the deploy finishes — so if you add the dispatcher shape, do not wire alerting
+   to its status. The real outcome is the child execution.
 7. **`<+account.identifier>` / `<+org.identifier>` / `<+project.identifier>`** all
-   resolve inside a ShellScript step, so the dispatcher needs no hardcoded IDs.
+   resolve inside a ShellScript step, so a forwarding step needs no hardcoded IDs.
 8. **`Invalid issue key` / `Invalid project` from a Jira step usually means the
    CREDENTIAL, not the key.** Jira Cloud answers 404 (not 401) for an
    unauthenticated read of a private issue, and a Jira connector can test green
-   in the UI while its token is rejected by Atlassian REST. Settle it with
-   `jira_connector_probe` against a ticket you can see in the browser before
+   in the UI while its token is rejected by Atlassian REST. Settle it with a
+   read-only `JiraApproval` against a ticket you can see in the browser before
    debugging anything else. Finding 5.
 9. **A pipeline variable is a better off-switch than a comment-out.** Stage 2 is
    gated by `enableJira` + `when.condition`, so the YAML stays complete and
@@ -392,9 +403,8 @@ incidental confirmation of Finding 1 and of the "don't re-save from the UI" rule
 
 - Per release you create **two** entities: an input set and a trigger. Both are one
   API call, and they should be created by whatever cuts the release — the same
-  automation that knows the per-service versions. Under Shape 1 the trigger is pure
-  boilerplate (only the version strings differ); under Shape 2 it is the routing
-  table.
+  automation that knows the per-service versions. The trigger is pure boilerplate —
+  only the version strings differ between one release's trigger and the next.
 - Per service you add **one entry** to `serviceVersions` in each release's input set.
   The pipeline never changes.
 - If creating a trigger per release is unacceptable, the remaining option is to stop

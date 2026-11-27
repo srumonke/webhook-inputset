@@ -10,12 +10,16 @@
 # eventCorrelationId and prints the real outcome.
 #
 # Usage:
+#   # happy path: 4.1.3 payload at the 4.1.3 trigger
 #   scripts/fire-webhook.sh payloads/jira-4.1.3-prod-CS-26.json
-#   scripts/fire-webhook.sh payloads/jira-4.1.7-dev.json
 #
-#   # aim at a per-release trigger directly instead of the dispatcher:
-#   PIPELINE=jira_routed_deploy_demo TRIGGER=release_4_1_3_deploy \
-#     scripts/fire-webhook.sh payloads/jira-4.1.3-prod-CS-26.json
+#   # any other release: name its trigger (one trigger per release)
+#   TRIGGER=release_4_1_7_deploy scripts/fire-webhook.sh payloads/jira-4.1.7-dev.json
+#
+# TRIGGER defaults to release_4_1_3_deploy, so the payload and the trigger must
+# agree: each per-release trigger has payloadConditions pinning the version, so
+# firing a 4.1.7 payload at the 4.1.3 URL is REJECTED rather than mis-deployed.
+# That refusal is a feature - see README, "Self-verifying routing".
 #
 # Custom webhooks on this account need no API key, so no credential is required
 # to fire one. The follow-up status lookup is also unauthenticated.
@@ -24,8 +28,8 @@ set -euo pipefail
 ACCOUNT="${ACCOUNT:-AM8HCbDiTXGQNrTIhNl7qQ}"
 ORG="${ORG:-default}"
 PROJECT="${PROJECT:-Sruthi}"
-PIPELINE="${PIPELINE:-release_dispatch}"
-TRIGGER="${TRIGGER:-jira_release_approved}"
+PIPELINE="${PIPELINE:-jira_routed_deploy_demo}"
+TRIGGER="${TRIGGER:-release_4_1_3_deploy}"
 BASE="${BASE:-https://app.harness.io}"
 
 PAYLOAD="${1:-}"
